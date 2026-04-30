@@ -7,6 +7,7 @@ import type {
   TaskStatus,
   ThemeMode,
 } from "../types";
+import { isActiveTaskStatus } from "../types";
 import { TaskPanel } from "./TaskPanel";
 import { NewTaskView, type NewTaskDraft } from "./NewTaskView";
 import { RunningView } from "./RunningView";
@@ -19,7 +20,7 @@ import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
 import { TodoTaskView } from "./TodoTaskView";
-import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
+import { ShellTerminalPanel, type ShellTerminalPanelHandle, type TaskTerminalInfo } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useProjectPanels } from "../hooks/useProjectPanels";
 import s from "../styles";
@@ -156,6 +157,31 @@ export function ProjectPage({
       });
     }
   }, [selectedTaskId, isNewTask]);
+
+  // 当选中任务处于活跃状态时，自动展开终端面板
+  const selectedTaskIsActive = selectedTask ? isActiveTaskStatus(selectedTask.status) : false;
+  useEffect(() => {
+    if (selectedTaskIsActive && !showShellTerminal) {
+      setShowShellTerminal(true);
+    }
+  }, [selectedTaskIsActive]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 构建传递给终端面板的 taskTerminal 信息
+  const taskTerminal: TaskTerminalInfo | null = useMemo(() => {
+    if (!selectedTask || selectedTask.status === "todo") return null;
+    const taskId = selectedTask.id;
+    return {
+      taskId,
+      label: selectedTask.agent === "claude" ? "Claude" : "Codex",
+      runCount: taskRunCounts[taskId] ?? 0,
+      onInput: (data: string) => onInput(taskId, data),
+      onResize: (cols: number, rows: number) => onResize(taskId, cols, rows),
+      onRegisterTerminal: (fn: ((data: string, callback?: () => void) => void) | null) => onRegisterTerminal(taskId, fn),
+      onTerminalReady: (generation: number) => onTerminalReady(taskId, generation),
+      onSnapshot: (snapshot: string) => onSnapshot(taskId, snapshot),
+      getRestoreState: () => getTaskRestoreState(taskId),
+    };
+  }, [selectedTask, taskRunCounts, onInput, onResize, onRegisterTerminal, onTerminalReady, onSnapshot, getTaskRestoreState]);
 
   // diff viewer 打开/关闭时自动联动任务面板的折叠态，但只在 "无 diff → 有 diff" 或
   // "有 diff → 无 diff" 跨界的那一刻同步一次。用户中途手动展/收，以及切换不同 diff
@@ -336,7 +362,7 @@ export function ProjectPage({
             ) : null}
           </ErrorBoundary>
 
-          {/* Background terminals */}
+          {/* Task info views (header + session view, no terminal) */}
           {projectTasks
             .filter((t) => mountedTaskIds.has(t.id))
             .map((task) => {
@@ -351,24 +377,17 @@ export function ProjectPage({
                 <RunningView
                   key={task.id}
                   task={task}
-                  runCount={taskRunCounts[task.id] ?? 0}
                   visible={visible && isVisible}
                   projectActive={visible}
                   onCancel={() => onCancelTask(task.id)}
                   onResume={() => onResumeTask(task.id)}
-                  onInput={(data) => onInput(task.id, data)}
-                  onResize={(cols, rows) => onResize(task.id, cols, rows)}
-                  onRegisterTerminal={(fn) => onRegisterTerminal(task.id, fn)}
-                  onTerminalReady={(generation) => onTerminalReady(task.id, generation)}
-                  onSnapshot={(snapshot) => onSnapshot(task.id, snapshot)}
-                  getRestoreState={() => getTaskRestoreState(task.id)}
                   onRename={(name) => onRenameTask(task.id, name)}
                   isDark={isDark}
                 />
               );
             })}
         </div>
-        {showShellTerminal && (
+        {(showShellTerminal || taskTerminal) && (
           <ShellTerminalPanel
             ref={shellRef}
             projectPath={project.path}
@@ -379,6 +398,7 @@ export function ProjectPage({
             onReady={handleShellReady}
             height={terminalHeight}
             onResizeStart={handleTerminalResizeStart}
+            taskTerminal={taskTerminal}
           />
         )}
       </div>

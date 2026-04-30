@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { TerminalView } from "./TerminalView";
 import { attachSmartCopy } from "./terminalCopyHelper";
 import {
   DARK_THEME,
@@ -14,7 +15,7 @@ import {
   createSmartWriter,
 } from "./terminalShared";
 import { attachMacWebKitShiftInputFix } from "./terminalInputFix";
-import { Plus, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
+import { Plus, Terminal as TerminalIcon, Trash2, X, Bot } from "lucide-react";
 import { useI18n } from "../i18n";
 import "@xterm/xterm/css/xterm.css";
 
@@ -36,6 +37,18 @@ interface ShellSession {
   title: string;
 }
 
+export interface TaskTerminalInfo {
+  taskId: string;
+  label: string;
+  runCount: number;
+  onInput: (data: string) => void;
+  onResize: (cols: number, rows: number) => void;
+  onRegisterTerminal: (writeFn: ((data: string, callback?: () => void) => void) | null) => number;
+  onTerminalReady: (generation: number) => void;
+  onSnapshot?: (snapshot: string) => void;
+  getRestoreState?: () => { initialData?: string; initialSnapshot?: string };
+}
+
 interface Props {
   projectPath: string;
   projectId: string;
@@ -45,6 +58,7 @@ interface Props {
   onReady?: () => void;
   height?: number;
   onResizeStart?: (e: React.MouseEvent) => void;
+  taskTerminal?: TaskTerminalInfo | null;
 }
 
 const MAX_SHELLS = 5;
@@ -234,9 +248,11 @@ const ShellTerminalInstance = forwardRef<ShellTerminalInstanceHandle, {
   },
 );
 
+const TASK_TAB_ID = "__task__";
+
 export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
   function ShellTerminalPanel(
-    { projectPath, projectId, isActive = true, onClose, isDark, onReady, height = 240, onResizeStart },
+    { projectPath, projectId, isActive = true, onClose, isDark, onReady, height = 240, onResizeStart, taskTerminal },
     ref,
   ) {
     const { t } = useI18n();
@@ -248,17 +264,27 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
     const nextShellIndexRef = useRef(2);
     const shellRefs = useRef<Record<string, ShellTerminalInstanceHandle | null>>({});
     const [shells, setShells] = useState<ShellSession[]>(() => [initialShellRef.current!]);
-    const [activeShellId, setActiveShellId] = useState<string | null>(() => initialShellRef.current!.id);
-    const activeShellIdRef = useRef(activeShellId);
-    activeShellIdRef.current = activeShellId;
+    const [activeTabId, setActiveTabId] = useState<string | null>(() =>
+      taskTerminal ? TASK_TAB_ID : initialShellRef.current!.id,
+    );
+    const activeTabIdRef = useRef(activeTabId);
+    activeTabIdRef.current = activeTabId;
+
+    const prevTaskIdRef = useRef<string | undefined>(taskTerminal?.taskId);
+    useEffect(() => {
+      if (taskTerminal && taskTerminal.taskId !== prevTaskIdRef.current) {
+        setActiveTabId(TASK_TAB_ID);
+      }
+      prevTaskIdRef.current = taskTerminal?.taskId;
+    }, [taskTerminal?.taskId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useImperativeHandle(
       ref,
       () => ({
         sendCommand: (cmd: string) => {
-          const currentShellId = activeShellIdRef.current;
-          if (!currentShellId) return;
-          shellRefs.current[currentShellId]?.sendCommand(cmd);
+          const currentTabId = activeTabIdRef.current;
+          if (!currentTabId || currentTabId === TASK_TAB_ID) return;
+          shellRefs.current[currentTabId]?.sendCommand(cmd);
         },
       }),
       [],
@@ -268,7 +294,7 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
       if (shells.length >= MAX_SHELLS) return;
       const nextShell = createShellSession(projectId, nextShellIndexRef.current++);
       setShells((prev) => [...prev, nextShell]);
-      setActiveShellId(nextShell.id);
+      setActiveTabId(nextShell.id);
     }, [projectId, shells.length]);
 
     const handleCloseShell = useCallback(
@@ -280,22 +306,29 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
         setShells(nextShells);
         delete shellRefs.current[shellId];
 
-        if (nextShells.length === 0) {
+        if (nextShells.length === 0 && !taskTerminal) {
           onClose();
           return;
         }
 
-        if (activeShellId === shellId) {
-          setActiveShellId(
-            nextShells[closingIndex]?.id ??
-              nextShells[closingIndex - 1]?.id ??
-              nextShells[0]?.id ??
-              null,
-          );
+        if (activeTabId === shellId) {
+          if (nextShells.length > 0) {
+            setActiveTabId(
+              nextShells[closingIndex]?.id ??
+                nextShells[closingIndex - 1]?.id ??
+                nextShells[0]?.id ??
+                null,
+            );
+          } else if (taskTerminal) {
+            setActiveTabId(TASK_TAB_ID);
+          }
         }
       },
-      [activeShellId, onClose, shells],
+      [activeTabId, onClose, shells, taskTerminal],
     );
+
+    const isTaskTabActive = activeTabId === TASK_TAB_ID;
+    const restoreState = taskTerminal?.getRestoreState?.() ?? {};
 
     return (
       <div
@@ -356,6 +389,31 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
         </div>
         <div style={{ flex: 1, display: "flex", minHeight: 0 }}>
           <div style={{ flex: 1, minWidth: 0, minHeight: 0, position: "relative" }}>
+            {taskTerminal && (
+              <div
+                style={{
+                  position: "absolute",
+                  inset: 0,
+                  overflow: "hidden",
+                  padding: "4px 6px",
+                  visibility: isActive && isTaskTabActive ? "visible" : "hidden",
+                  pointerEvents: isActive && isTaskTabActive ? "auto" : "none",
+                }}
+              >
+                <TerminalView
+                  key={`${taskTerminal.taskId}-${taskTerminal.runCount}`}
+                  onInput={taskTerminal.onInput}
+                  onResize={taskTerminal.onResize}
+                  onRegisterTerminal={taskTerminal.onRegisterTerminal}
+                  onReady={taskTerminal.onTerminalReady}
+                  onSnapshot={taskTerminal.onSnapshot}
+                  isDark={isDark}
+                  isActive={isActive && isTaskTabActive}
+                  initialData={restoreState.initialData}
+                  initialSnapshot={restoreState.initialSnapshot}
+                />
+              </div>
+            )}
             {shells.map((shell) => (
               <ShellTerminalInstance
                 key={shell.id}
@@ -364,7 +422,7 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
                 }}
                 shellId={shell.id}
                 projectPath={projectPath}
-                isActive={isActive && activeShellId === shell.id}
+                isActive={isActive && activeTabId === shell.id}
                 isDark={isDark}
                 onReady={onReady}
               />
@@ -414,12 +472,49 @@ export const ShellTerminalPanel = forwardRef<ShellTerminalPanelHandle, Props>(
               </button>
             </div>
             <div style={{ flex: 1, overflowY: "auto", padding: "4px 0" }}>
+              {taskTerminal && (
+                <div
+                  onClick={() => setActiveTabId(TASK_TAB_ID)}
+                  style={{
+                    height: 28,
+                    padding: "0 4px 0 8px",
+                    borderLeft: isTaskTabActive
+                      ? "2px solid var(--control-active-fg)"
+                      : "2px solid transparent",
+                    background: isTaskTabActive ? "var(--bg-hover)" : "transparent",
+                    color: "var(--text-primary)",
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <Bot
+                    size={13}
+                    color={isTaskTabActive ? "var(--control-active-fg)" : "var(--text-hint)"}
+                  />
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      fontSize: 11.5,
+                      fontWeight: isTaskTabActive ? 600 : 500,
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      color: isTaskTabActive ? "var(--text-primary)" : "var(--text-secondary)",
+                    }}
+                  >
+                    {taskTerminal.label}
+                  </div>
+                </div>
+              )}
               {shells.map((shell) => {
-                const selected = activeShellId === shell.id;
+                const selected = activeTabId === shell.id;
                 return (
                   <div
                     key={shell.id}
-                    onClick={() => setActiveShellId(shell.id)}
+                    onClick={() => setActiveTabId(shell.id)}
                     style={{
                       height: 28,
                       padding: "0 4px 0 8px",
