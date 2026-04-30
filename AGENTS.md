@@ -231,3 +231,24 @@ commit_prompt = "..."     # generate_commit_message 使用的提示词
 - **Codex**：`<project-path>/.codex/sessions/*.jsonl`
 
 会话通过项目路径、提示词文本和创建时间戳与任务进行匹配。兜底方案是从智能体退出时打印的终端输出中提取会话 ID。这是 UI 在无需直接 API 集成的情况下，将已启动进程与其会话日志关联起来的实现方式。
+
+---
+
+## Cursor Cloud specific instructions
+
+### 环境要求
+
+- **Node.js**: v20+ (VM 预装 v22)
+- **pnpm**: v9+ (VM 预装 v10)
+- **Rust**: 需要 1.85+（edition2024 依赖要求）；VM 默认版本可能较旧，需执行 `rustup update stable && rustup default stable`
+- **Tauri 2 系统依赖（Linux）**: `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev pkg-config libssl-dev`
+
+### 开发命令
+
+参见上方「开发命令」一节。常用：`pnpm lint`、`pnpm test`、`pnpm build`、`pnpm dev`（Vite only）、`pnpm tauri dev`（完整桌面应用）。
+
+### 注意事项
+
+- **纯 `pnpm dev` 无法测试完整 UI**：前端依赖 `@tauri-apps/api` 的 `invoke()` / `listen()` 等 API，浏览器环境下会报 `Cannot read properties of undefined` 错误。UI 集成测试必须使用 `pnpm tauri dev`。
+- **DRI3 警告可忽略**：在 Cloud VM 中运行 `pnpm tauri dev` 时会出现 `libEGL warning: DRI3 error`，不影响功能。
+- **Rust 编译较慢**：首次 `cargo build` 约需 1-2 分钟，增量编译 3-5 秒。
