@@ -231,3 +231,37 @@ commit_prompt = "..."     # generate_commit_message 使用的提示词
 - **Codex**：`<project-path>/.codex/sessions/*.jsonl`
 
 会话通过项目路径、提示词文本和创建时间戳与任务进行匹配。兜底方案是从智能体退出时打印的终端输出中提取会话 ID。这是 UI 在无需直接 API 集成的情况下，将已启动进程与其会话日志关联起来的实现方式。
+
+---
+
+## Cursor Cloud specific instructions
+
+### Environment overview
+
+This is a Tauri 2 desktop application. The cloud VM has:
+- Node.js (v22) + pnpm (v10) for the frontend
+- Rust stable (≥1.95) for the Tauri backend — required `rustup default stable` at first setup because the pre-installed Rust 1.83 did not support `edition2024` needed by some dependencies
+- Linux system libraries for WebKit/GTK already installed (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, etc.)
+
+### Running services
+
+| Service | Command | Notes |
+|---------|---------|-------|
+| Frontend only (Vite) | `pnpm dev` | Serves at `http://localhost:1420`; sufficient for UI iteration but Tauri APIs will fail |
+| Full desktop app | `pnpm tauri dev` | Compiles Rust backend (~60s first time, incremental afterwards) + auto-starts Vite + opens native window |
+
+**Important:** Accessing `localhost:1420` in a regular browser will show "Something went wrong" errors because Tauri APIs (`__TAURI__` global) are unavailable outside the native shell. Use `pnpm tauri dev` for full integration testing.
+
+### Standard commands (see `package.json`)
+
+- `pnpm lint` — ESLint (strict, zero warnings)
+- `pnpm test` — Vitest (jsdom environment, 45 tests)
+- `pnpm build` — TypeScript type-check + Vite production bundle
+- `cargo check` (in `src-tauri/`) — Rust type-check without full compile
+
+### Gotchas
+
+- The Rust compilation on first `cargo check` / `pnpm tauri dev` downloads and compiles ~300 crates (~60-120s). Subsequent runs are incremental.
+- `pnpm build` produces large chunk warnings for Shiki language bundles — this is known/expected (see technical debt section above).
+- The app stores data in `~/.nezha/` (file-based, no database needed).
+- No external services (databases, Redis, etc.) are required for development.
