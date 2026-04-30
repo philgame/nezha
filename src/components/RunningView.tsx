@@ -3,7 +3,6 @@ import { invoke } from "@tauri-apps/api/core";
 import type { Task, UsageWindow } from "../types";
 import { permissionModeLabel } from "../types";
 import { StatusIcon } from "./StatusIcon";
-import { TerminalView } from "./TerminalView";
 import { SessionView } from "./SessionView";
 import { shortenPath, getUsageColor } from "../utils";
 import { useUsageSnapshot } from "../hooks/useUsageSnapshot";
@@ -36,40 +35,26 @@ function InlineWindow({ label, window }: { label: string; window: UsageWindow })
 
 export function RunningView({
   task,
-  runCount = 0,
   visible = true,
   projectActive = true,
   onCancel,
   onResume,
-  onInput,
-  onResize,
-  onRegisterTerminal,
-  onTerminalReady,
-  onSnapshot,
-  getRestoreState,
   onRename,
   isDark,
 }: {
   task: Task;
-  runCount?: number;
   visible?: boolean;
   projectActive?: boolean;
   onCancel: () => void;
   onResume?: () => void;
-  onInput: (data: string) => void;
-  onResize: (cols: number, rows: number) => void;
-  onRegisterTerminal: (writeFn: ((data: string, callback?: () => void) => void) | null) => number;
-  onTerminalReady: (generation: number) => void;
-  onSnapshot?: (snapshot: string) => void;
-  getRestoreState?: () => { initialData?: string; initialSnapshot?: string };
   onRename: (name: string) => void;
   isDark: boolean;
 }) {
+  void isDark;
   const { t } = useI18n();
   const isActive =
     task.status === "pending" || task.status === "running" || task.status === "input_required";
   const sessionPath = task.claudeSessionPath ?? task.codexSessionPath;
-  const restoreState = getRestoreState?.() ?? {};
 
   const { snapshot: usageSnapshot } = useUsageSnapshot(visible && ENABLE_USAGE_INSIGHTS);
 
@@ -287,28 +272,10 @@ export function RunningView({
         )}
       </div>
 
-      {/* Main content: terminal when active, session view when done/failed. */}
-      {isActive || !sessionPath ? (
-        <div style={s.terminalContainer}>
-          <TerminalView
-            key={`${task.id}-${runCount}`}
-            onInput={onInput}
-            onResize={onResize}
-            onRegisterTerminal={onRegisterTerminal}
-            onReady={onTerminalReady}
-            onSnapshot={onSnapshot}
-            isDark={isDark}
-            isActive={visible}
-            initialData={restoreState.initialData}
-            initialSnapshot={restoreState.initialSnapshot}
-          />
-        </div>
-      ) : (
+      {/* Session view for completed tasks with session path */}
+      {!isActive && sessionPath ? (
         <SessionView sessionPath={sessionPath} />
-      )}
-
-      {/* Status bar when task is done and no session path (terminal fallback) */}
-      {!isActive && !sessionPath && (
+      ) : !isActive ? (
         <div
           style={{
             padding: "10px 20px",
@@ -328,7 +295,7 @@ export function RunningView({
                 : t("task.cancelled")}
           </span>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
