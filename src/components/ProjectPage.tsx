@@ -4,13 +4,9 @@ import type {
   Task,
   AgentType,
   PermissionMode,
-  TaskStatus,
   ThemeMode,
 } from "../types";
-import { isActiveTaskStatus } from "../types";
 import { TaskPanel } from "./TaskPanel";
-import { NewTaskView, type NewTaskDraft } from "./NewTaskView";
-import { RunningView } from "./RunningView";
 import { FileExplorer } from "./FileExplorer";
 import { FileViewer } from "./FileViewer";
 import { GitChanges } from "./GitChanges";
@@ -19,8 +15,7 @@ import { GitDiffViewer } from "./GitDiffViewer";
 import { ProjectRail } from "./ProjectRail";
 import { SettingsDialog } from "./SettingsDialog";
 import { RightToolbar } from "./RightToolbar";
-import { TodoTaskView } from "./TodoTaskView";
-import { ShellTerminalPanel, type ShellTerminalPanelHandle, type TaskTerminalInfo } from "./ShellTerminalPanel";
+import { ShellTerminalPanel, type ShellTerminalPanelHandle } from "./ShellTerminalPanel";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { useProjectPanels } from "../hooks/useProjectPanels";
 import s from "../styles";
@@ -106,6 +101,22 @@ export function ProjectPage({
   onThemeModeChange: (mode: ThemeMode) => void;
   onToggleTheme: () => void;
 }) {
+  // Suppress unused-parameter warnings for props retained for API compat
+  void otherProjects;
+  void getTaskRestoreState;
+  void taskRunCounts;
+  void onRenameTask;
+  void onSubmitTask;
+  void onRunTodoTask;
+  void onUpdateTodo;
+  void onCancelTask;
+  void onResumeTask;
+  void onInput;
+  void onResize;
+  void onRegisterTerminal;
+  void onTerminalReady;
+  void onSnapshot;
+
   const {
     rightPanel,
     openFiles,
@@ -132,14 +143,9 @@ export function ProjectPage({
   const [showShellTerminal, setShowShellTerminal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [taskPanelCollapsed, setTaskPanelCollapsed] = useState(false);
-  const [mountedTaskIds, setMountedTaskIds] = useState<Set<string>>(() => new Set());
   const shellRef = useRef<ShellTerminalPanelHandle>(null);
   const pendingCmdRef = useRef<string | null>(null);
   const prevHadDiffRef = useRef(false);
-  const newTaskDraftRef = useRef<NewTaskDraft | null>(null);
-  const handleCacheNewTaskDraft = useCallback((draft: NewTaskDraft | null) => {
-    newTaskDraftRef.current = draft;
-  }, []);
 
   const projectTasks = useMemo(
     () => tasks.filter((t) => t.projectId === project.id),
@@ -147,45 +153,8 @@ export function ProjectPage({
   );
   const selectedTask = projectTasks.find((t) => t.id === selectedTaskId) ?? null;
 
-  // 只挂载当前选中的任务的 xterm 实例，其他任务通过 snapshot 序列化后卸载。
-  // 这样同时只有 1 个 WebGL context 存活，避免长时间运行后 GPU 内存累积。
-  useEffect(() => {
-    if (selectedTaskId && !isNewTask) {
-      setMountedTaskIds((prev) => {
-        if (prev.size === 1 && prev.has(selectedTaskId)) return prev;
-        return new Set([selectedTaskId]);
-      });
-    }
-  }, [selectedTaskId, isNewTask]);
+  const currentTaskCreatedAt = selectedTask?.createdAt ?? null;
 
-  // 当选中任务处于活跃状态时，自动展开终端面板
-  const selectedTaskIsActive = selectedTask ? isActiveTaskStatus(selectedTask.status) : false;
-  useEffect(() => {
-    if (selectedTaskIsActive && !showShellTerminal) {
-      setShowShellTerminal(true);
-    }
-  }, [selectedTaskIsActive]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 构建传递给终端面板的 taskTerminal 信息
-  const taskTerminal: TaskTerminalInfo | null = useMemo(() => {
-    if (!selectedTask || selectedTask.status === "todo") return null;
-    const taskId = selectedTask.id;
-    return {
-      taskId,
-      label: selectedTask.agent === "claude" ? "Claude" : "Codex",
-      runCount: taskRunCounts[taskId] ?? 0,
-      onInput: (data: string) => onInput(taskId, data),
-      onResize: (cols: number, rows: number) => onResize(taskId, cols, rows),
-      onRegisterTerminal: (fn: ((data: string, callback?: () => void) => void) | null) => onRegisterTerminal(taskId, fn),
-      onTerminalReady: (generation: number) => onTerminalReady(taskId, generation),
-      onSnapshot: (snapshot: string) => onSnapshot(taskId, snapshot),
-      getRestoreState: () => getTaskRestoreState(taskId),
-    };
-  }, [selectedTask, taskRunCounts, onInput, onResize, onRegisterTerminal, onTerminalReady, onSnapshot, getTaskRestoreState]);
-
-  // diff viewer 打开/关闭时自动联动任务面板的折叠态，但只在 "无 diff → 有 diff" 或
-  // "有 diff → 无 diff" 跨界的那一刻同步一次。用户中途手动展/收，以及切换不同 diff
-  // 文件（openDiff 引用变化但仍是 truthy）都不会被覆盖。
   useEffect(() => {
     const hasDiff = Boolean(openDiff);
     if (hasDiff !== prevHadDiffRef.current) {
@@ -226,8 +195,6 @@ export function ProjectPage({
     clearFileAndDiff();
     onNewTask();
   }, [onNewTask, clearFileAndDiff]);
-
-  const currentTaskCreatedAt = selectedTask?.createdAt ?? null;
 
   return (
     <div
@@ -279,7 +246,6 @@ export function ProjectPage({
             position: "relative",
           }}
         >
-          {/* Foreground: file viewer, diff, or new-task composer */}
           <ErrorBoundary
             label="主内容区"
             fallback={(error, reset) => (
@@ -298,7 +264,7 @@ export function ProjectPage({
                     }}
                     style={s.errorBoundaryBtn}
                   >
-                    返回任务视图
+                    返回
                   </button>
                 </div>
               </div>
@@ -345,49 +311,10 @@ export function ProjectPage({
                 isDark={isDark}
                 onRunMakeTarget={handleRunMakeTarget}
               />
-            ) : isNewTask || !selectedTask ? (
-              <NewTaskView
-                project={project}
-                otherProjects={otherProjects}
-                onSubmit={onSubmitTask}
-                initialDraft={newTaskDraftRef.current}
-                onCacheDraft={handleCacheNewTaskDraft}
-              />
-            ) : selectedTask.status === ("todo" as TaskStatus) ? (
-              <TodoTaskView
-                task={selectedTask}
-                onRunTodo={onRunTodoTask}
-                onUpdateTodo={onUpdateTodo}
-              />
             ) : null}
           </ErrorBoundary>
-
-          {/* Task info views (header + session view, no terminal) */}
-          {projectTasks
-            .filter((t) => mountedTaskIds.has(t.id))
-            .map((task) => {
-              const isVisible =
-                openFiles.length === 0 &&
-                !openDiff &&
-                !isNewTask &&
-                !!selectedTask &&
-                task.id === selectedTaskId &&
-                task.status !== "todo";
-              return (
-                <RunningView
-                  key={task.id}
-                  task={task}
-                  visible={visible && isVisible}
-                  projectActive={visible}
-                  onCancel={() => onCancelTask(task.id)}
-                  onResume={() => onResumeTask(task.id)}
-                  onRename={(name) => onRenameTask(task.id, name)}
-                  isDark={isDark}
-                />
-              );
-            })}
         </div>
-        {(showShellTerminal || taskTerminal) && (
+        {showShellTerminal && (
           <ShellTerminalPanel
             ref={shellRef}
             projectPath={project.path}
@@ -398,7 +325,6 @@ export function ProjectPage({
             onReady={handleShellReady}
             height={terminalHeight}
             onResizeStart={handleTerminalResizeStart}
-            taskTerminal={taskTerminal}
           />
         )}
       </div>
