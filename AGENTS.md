@@ -231,3 +231,49 @@ commit_prompt = "..."     # generate_commit_message 使用的提示词
 - **Codex**：`<project-path>/.codex/sessions/*.jsonl`
 
 会话通过项目路径、提示词文本和创建时间戳与任务进行匹配。兜底方案是从智能体退出时打印的终端输出中提取会话 ID。这是 UI 在无需直接 API 集成的情况下，将已启动进程与其会话日志关联起来的实现方式。
+
+---
+
+## Cursor Cloud specific instructions
+
+### Environment overview
+
+This is a Tauri 2 desktop application. The cloud VM has:
+- Node.js (v22) + pnpm (v10) for the frontend
+- Rust stable (≥1.95) for the Tauri backend — required `rustup default stable` at first setup because the pre-installed Rust 1.83 did not support `edition2024` needed by some dependencies
+- Linux system libraries for WebKit/GTK already installed (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, etc.)
+
+### Running services
+
+| Service | Command | Notes |
+|---------|---------|-------|
+| Frontend only (Vite) | `pnpm dev` | Serves at `http://localhost:1420`; sufficient for UI iteration but Tauri APIs will fail |
+| Full desktop app | `pnpm tauri dev` | Compiles Rust backend (~60s first time, incremental afterwards) + auto-starts Vite + opens native window |
+
+**Important:** Accessing `localhost:1420` in a regular browser will show "Something went wrong" errors because Tauri APIs (`__TAURI__` global) are unavailable outside the native shell. Use `pnpm tauri dev` for full integration testing.
+
+### Standard commands (see `package.json`)
+
+- `pnpm lint` — ESLint (strict, zero warnings)
+- `pnpm test` — Vitest (jsdom environment, 45 tests)
+- `pnpm build` — TypeScript type-check + Vite production bundle
+- `cargo check` (in `src-tauri/`) — Rust type-check without full compile
+
+### Gotchas
+
+- The Rust compilation on first `cargo check` / `pnpm tauri dev` downloads and compiles ~300 crates (~60-120s). Subsequent runs are incremental.
+- `pnpm build` produces large chunk warnings for Shiki language bundles — this is known/expected (see technical debt section above).
+- The app stores data in `~/.nezha/` (file-based, no database needed).
+- No external services (databases, Redis, etc.) are required for development.
+
+### Fork 同步策略（必须遵守）
+
+本仓库是从上游 fork 的项目，需要定期从上游同步代码。为最大限度减少合并冲突，**所有修改必须遵守以下规则**：
+
+1. **新增优先于修改** — 尽量通过新增文件/函数实现功能，而非修改上游已有的文件内容。
+2. **避免修改热点文件** — 上游频繁变动的核心文件（如 `App.tsx`、`lib.rs`、`package.json` 的 dependencies 区域）尽可能不做改动，或仅做最小的、追加式改动（如在数组末尾追加一项）。
+3. **追加而非插入** — 修改已有文件时，优先在文件末尾或区块末尾追加内容，避免在中间插入代码。
+4. **独立模块化** — 新功能放在独立的新文件/新模块中，通过最少的入口点接入主代码（例如仅在 `lib.rs` 的 `invoke_handler!` 列表末尾加一行注册）。
+5. **不重排/不重构上游代码** — 不要对上游代码做格式化、重命名、重新排序 import 等纯风格变更，这些变更在同步时几乎必然冲突。
+6. **配置变更集中管理** — 如需修改 `package.json`、`Cargo.toml`、`tsconfig.json` 等配置文件，仅做追加式改动，并在 commit message 中注明，方便同步时快速定位和解决。
+7. **AGENTS.md 和新增的独立文件不受此限制** — 这些文件上游不存在，不会产生冲突。
